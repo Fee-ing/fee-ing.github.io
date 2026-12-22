@@ -106,15 +106,36 @@
 </script>
 
 <script type="module">
-import init, * as bindings from './photocraft-web-boot-251aa3764a2189ed.js';
-const wasm = await init({ module_or_path: './photocraft-web-boot-251aa3764a2189ed_bg.wasm' });
+/* Embedded copy (tools-box)：启动脚本改为动态 import + 可观测失败，详见
+   src/pages/PhotoCraft/index.jsx 的改动 ⑧。
 
+   上游原写法是静态 `import init, * as bindings from ...` + `await init(...)`：
+   引导 JS / wasm 任一处瞬断都会让整个模块静默 reject，页面永远停在「正在加载」，
+   宿主页面只能靠等超时猜失败。这里改成动态 import 并捕获异常：失败时写入
+   window.__photocraftBootError 并更新加载提示，宿主页面据此快速自动重建 iframe
+   重试；成功时与上游行为完全一致（设 wasmBindings、派发 TrunkApplicationStarted）。
+   升级时下面两个哈希文件名要跟着上游一起改。 */
+const BOOT_URL = './photocraft-web-boot-251aa3764a2189ed.js';
+const BOOT_WASM_URL = './photocraft-web-boot-251aa3764a2189ed_bg.wasm';
 
-window.wasmBindings = bindings;
+try {
+  const bindings = await import(BOOT_URL);
+  const wasm = await bindings.default({ module_or_path: BOOT_WASM_URL });
 
+  window.wasmBindings = bindings;
 
-dispatchEvent(new CustomEvent("TrunkApplicationStarted", {detail: {wasm}}));
+  dispatchEvent(new CustomEvent("TrunkApplicationStarted", {detail: {wasm}}));
+} catch (error) {
+  window.__photocraftBootError = String((error && (error.stack || error.message)) || error);
+  console.error('[photocraft] boot failed', error);
 
+  const stalled = document.getElementById('photocraft_stalled');
+  if (stalled) stalled.style.visibility = 'visible';
+  const firstLine = document.querySelector('#photocraft_loading p');
+  if (firstLine) {
+    firstLine.textContent = 'PhotoCraft 启动失败：静态资源未能加载或版本不一致，请点击重试或刷新页面。';
+  }
+}
 </script>
   <style>
     html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; background: #262626; }
