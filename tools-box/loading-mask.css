@@ -7,75 +7,68 @@
  *   2. React 挂载后的 LoadingMask。
  * 若只留在 src 里被打包，静态壳就必须另抄一份，改一处漏一处。
  *
- * 视觉：兜底层刻意复刻流体引擎（loading-fluid.js）的**第一帧**——同一套
- * Electric Shock 色板、同样的 6 团色斑位置。流体画布不透明、盖在兜底层之上，
- * 兜底层只在「画布就位前」可见；两边长得一样，接管瞬间肉眼无缝，不存在
- * 「先看到一套颜色、再硬切成另一套」的生硬过渡。WebGL 不可用时，这层静态
- * 近似就是最终外观。根节点用 absolute inset-0 铺满调用方的相对容器，
- * 因此这里只管外观，尺寸与定位交给组件上的 Tailwind 类（静态壳用内联样式）。
+ * 视觉：兜底层复刻流体引擎（loading-fluid.js）的**未扰动静止帧**——逐像素
+ * 对齐 DYE_FRAGMENT 的染料公式（同一套 Electric Shock 色板、同一组 6 团色斑
+ * 参数与 smoothstep 衰减曲线），并同样按「较短边居中裁剪正方形平面」取景。
+ * 引擎侧的配合见 loading-fluid.js 的 RAMP_MS：画布首帧也是这同一张静止图
+ * （波纹幅度 0、顶点位移 0），随后在 1.6s 内把波纹与形变缓入，接管的瞬间
+ * 两边像素一致，肉眼看不到切换，也看不到 CSS 兜底被硬切成另一套颜色。
+ * WebGL 不可用时，这层静止图就是最终外观。
+ * 根节点用 absolute inset-0 铺满调用方的相对容器，因此这里只管外观，
+ * 尺寸与定位交给组件上的 Tailwind 类（静态壳用内联样式）。
  */
 
 .lm-mask {
   /* 贴合父容器圆角：inset-0 是矩形，靠继承半径避免盖住圆角边缘 */
   border-radius: inherit;
-  /* ✅ 压暗底色，避免反衬冲淡色彩 */
   background: #dce4f0;
-  /* ✅ 大幅降低磨砂模糊半径，保留色块饱和度 */
   backdrop-filter: blur(8px);
   -webkit-backdrop-filter: blur(8px);
+  /* 供 .lm-mask__blur::before 使用 cqw / cqh 比较宽高：取 max(w,h) 得到与
+     流体平面一致的取景正方形（静态壳与 React 蒙层都继承这条） */
+  container-type: size;
 }
 
-/* 第1层：兜底渐变 —— 复刻流体第一帧（色板与色斑位置取自 loading-fluid.js
-   的 COLORS / DYES，坐标为 dye 的 st 值直接换算成 CSS 的 x%/y%，自上而下
-   依次对应 dot_5 → dot_0，与着色器「后画的在上」的叠放顺序一致） */
+/* 第1层：静止的染料帧。裁剪盒只负责 overflow:hidden，真正画背景的是 ::before
+   的正方形（边长 = 容器较长边），这样无论视口 / 蒙层是宽屏还是竖屏，画面都是
+   「正方形居中裁剪」，与引擎里 plane(size = max(w,h)) + 正交视口的取景一致。
+   WebGL 侧首帧 = 这张图的逐像素实现（波纹 / 形变均为 0），因此没有过渡跳变。 */
 .lm-mask__blur {
   position: absolute;
-  inset: -40px;
-  /* ✅ 不透明度拉满，让色彩层占主导 */
-  opacity: 1;
-  background:
-    /* dot_5 红 #EC2025 */
-    radial-gradient(circle at 64% 28%, #EC2025 16%, transparent 46%),
-    /* dot_4 橙 #FCBD33 */
-    radial-gradient(circle at 41% 36%, #FCBD33 20%, transparent 42%),
-    /* dot_3 黄 #EDE82F */
-    radial-gradient(circle at 98% 5%, #EDE82F 10%, transparent 43%),
-    /* dot_2 深灰 #383A3C */
-    radial-gradient(circle at 60% 31%, #383A3C 18%, transparent 42%),
-    /* dot_1 蓝 #1C75ED */
-    radial-gradient(circle at 50% 45%, #1C75ED 18%, transparent 41%),
-    /* dot_0 青 #7CFFFD */
-    radial-gradient(circle at 11% 44%, #7CFFFD 15%, transparent 34%),
-    /* 渐变底：左青 → 右蓝，右侧按 st.x² 混入深灰压暗（对应染料着色器的底色） */
-    linear-gradient(90deg, #7CFFFD 0%, #1C75ED 55%, #383A3C 100%);
-  /* ✅ 模糊略微收紧，减少色彩混合泛白 */
-  filter: blur(30px);
-  animation: lm-breathing 5s ease-in-out infinite alternate;
-}
-
-/* 第2层：斜向流光 Shimmer */
-.lm-mask__shimmer {
-  position: absolute;
-  inset: -50%;
-  background: linear-gradient(
-    120deg,
-    transparent 35%,
-    rgba(255, 255, 255, 0.35) 50%,
-    transparent 65%
-  );
-  animation: lm-shimmer 3s linear infinite;
-}
-
-/* 第3层：噪声纹理（降低强度避免提亮画面） */
-.lm-mask__noise {
-  position: absolute;
   inset: 0;
-  /* ✅ 降低噪声不透明度，避免 overlay 模式泛白 */
-  opacity: 0.05;
-  mix-blend-mode: overlay;
-  background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 256 256' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='4' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
-  background-size: 128px 128px;
+  overflow: hidden;
   pointer-events: none;
+}
+
+.lm-mask__blur::before {
+  content: '';
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  /* 老内核兜底（不支持容器查询单位时退化为拉伸铺满） */
+  width: 100%;
+  height: 100%;
+  width: max(100cqw, 100cqh);
+  height: max(100cqw, 100cqh);
+  transform: translate(-50%, -50%);
+  /* 底色：mix(mix(c0,c1,x), c2, x²-0.04) 的 33 个采样点（与着色器逐位同式）。
+     叠放顺序与着色器相反：后写的在下面，故 dot_5 → dot_0 → 底色；
+     每团色斑的径向渐变半径 = outer、中心 = (st.x, 1 - st.y)，
+     alpha 曲线 = 1 - smoothstep(inner, outer, d) 的 14 段折线逼近。 */
+  background:
+    /* dot_5 #EC2025 */
+    radial-gradient(46.205% 46.205% at 64.148% 71.815%, rgba(236, 32, 37, 1) 35.23%, rgba(236, 32, 37, 0.985) 39.86%, rgba(236, 32, 37, 0.945) 44.48%, rgba(236, 32, 37, 0.882) 49.11%, rgba(236, 32, 37, 0.802) 53.74%, rgba(236, 32, 37, 0.708) 58.36%, rgba(236, 32, 37, 0.606) 62.99%, rgba(236, 32, 37, 0.5) 67.62%, rgba(236, 32, 37, 0.394) 72.24%, rgba(236, 32, 37, 0.292) 76.87%, rgba(236, 32, 37, 0.198) 81.49%, rgba(236, 32, 37, 0.118) 86.12%, rgba(236, 32, 37, 0.055) 90.75%, rgba(236, 32, 37, 0.015) 95.37%, rgba(236, 32, 37, 0) 100%),
+    /* dot_4 #FCBD33 */
+    radial-gradient(41.894% 41.894% at 40.662% 64.228%, rgba(252, 189, 51, 1) 47.21%, rgba(252, 189, 51, 0.985) 50.98%, rgba(252, 189, 51, 0.945) 54.75%, rgba(252, 189, 51, 0.882) 58.52%, rgba(252, 189, 51, 0.802) 62.29%, rgba(252, 189, 51, 0.708) 66.06%, rgba(252, 189, 51, 0.606) 69.83%, rgba(252, 189, 51, 0.5) 73.60%, rgba(252, 189, 51, 0.394) 77.37%, rgba(252, 189, 51, 0.292) 81.15%, rgba(252, 189, 51, 0.198) 84.92%, rgba(252, 189, 51, 0.118) 88.69%, rgba(252, 189, 51, 0.055) 92.46%, rgba(252, 189, 51, 0.015) 96.23%, rgba(252, 189, 51, 0) 100%),
+    /* dot_3 #EDE82F */
+    radial-gradient(43.042% 43.042% at 97.699% 95.444%, rgba(237, 232, 47, 1) 24.28%, rgba(237, 232, 47, 0.985) 29.69%, rgba(237, 232, 47, 0.945) 35.10%, rgba(237, 232, 47, 0.882) 40.51%, rgba(237, 232, 47, 0.802) 45.92%, rgba(237, 232, 47, 0.708) 51.33%, rgba(237, 232, 47, 0.606) 56.73%, rgba(237, 232, 47, 0.5) 62.14%, rgba(237, 232, 47, 0.394) 67.55%, rgba(237, 232, 47, 0.292) 72.96%, rgba(237, 232, 47, 0.198) 78.37%, rgba(237, 232, 47, 0.118) 83.78%, rgba(237, 232, 47, 0.055) 89.18%, rgba(237, 232, 47, 0.015) 94.59%, rgba(237, 232, 47, 0) 100%),
+    /* dot_2 #383A3C */
+    radial-gradient(42.152% 42.152% at 59.616% 68.672%, rgba(56, 58, 60, 1) 42.77%, rgba(56, 58, 60, 0.985) 46.86%, rgba(56, 58, 60, 0.945) 50.95%, rgba(56, 58, 60, 0.882) 55.04%, rgba(56, 58, 60, 0.802) 59.12%, rgba(56, 58, 60, 0.708) 63.21%, rgba(56, 58, 60, 0.606) 67.30%, rgba(56, 58, 60, 0.5) 71.39%, rgba(56, 58, 60, 0.394) 75.47%, rgba(56, 58, 60, 0.292) 79.56%, rgba(56, 58, 60, 0.198) 83.65%, rgba(56, 58, 60, 0.118) 87.74%, rgba(56, 58, 60, 0.055) 91.82%, rgba(56, 58, 60, 0.015) 95.91%, rgba(56, 58, 60, 0) 100%),
+    /* dot_1 #1C75ED */
+    radial-gradient(40.699% 40.699% at 49.778% 54.508%, rgba(28, 117, 237, 1) 43.44%, rgba(28, 117, 237, 0.985) 47.48%, rgba(28, 117, 237, 0.945) 51.52%, rgba(28, 117, 237, 0.882) 55.56%, rgba(28, 117, 237, 0.802) 59.60%, rgba(28, 117, 237, 0.708) 63.64%, rgba(28, 117, 237, 0.606) 67.68%, rgba(28, 117, 237, 0.5) 71.72%, rgba(28, 117, 237, 0.394) 75.76%, rgba(28, 117, 237, 0.292) 79.80%, rgba(28, 117, 237, 0.198) 83.84%, rgba(28, 117, 237, 0.118) 87.88%, rgba(28, 117, 237, 0.055) 91.92%, rgba(28, 117, 237, 0.015) 95.96%, rgba(28, 117, 237, 0) 100%),
+    /* dot_0 #7CFFFD */
+    radial-gradient(33.572% 33.572% at 10.755% 56.256%, rgba(124, 255, 253, 1) 43.44%, rgba(124, 255, 253, 0.985) 47.48%, rgba(124, 255, 253, 0.945) 51.52%, rgba(124, 255, 253, 0.882) 55.56%, rgba(124, 255, 253, 0.802) 59.60%, rgba(124, 255, 253, 0.708) 63.64%, rgba(124, 255, 253, 0.606) 67.68%, rgba(124, 255, 253, 0.5) 71.72%, rgba(124, 255, 253, 0.394) 75.76%, rgba(124, 255, 253, 0.292) 79.80%, rgba(124, 255, 253, 0.198) 83.84%, rgba(124, 255, 253, 0.118) 87.88%, rgba(124, 255, 253, 0.055) 91.92%, rgba(124, 255, 253, 0.015) 95.96%, rgba(124, 255, 253, 0) 100%),
+    linear-gradient(90deg, rgba(127, 255, 255, 1) 0%, rgba(124, 255, 255, 1) 3.13%, rgba(120, 253, 255, 1) 6.25%, rgba(117, 248, 255, 1) 9.38%, rgba(113, 242, 255, 1) 12.5%, rgba(110, 236, 253, 1) 15.63%, rgba(106, 230, 251, 1) 18.75%, rgba(103, 224, 248, 1) 21.88%, rgba(99, 217, 245, 1) 25%, rgba(95, 210, 241, 1) 28.13%, rgba(92, 203, 237, 1) 31.25%, rgba(88, 196, 233, 1) 34.38%, rgba(85, 189, 228, 1) 37.5%, rgba(81, 181, 223, 1) 40.63%, rgba(78, 174, 218, 1) 43.75%, rgba(75, 167, 212, 1) 46.88%, rgba(72, 159, 206, 1) 50%, rgba(69, 152, 200, 1) 53.13%, rgba(66, 144, 193, 1) 56.25%, rgba(64, 137, 186, 1) 59.38%, rgba(61, 130, 179, 1) 62.5%, rgba(59, 123, 171, 1) 65.63%, rgba(57, 116, 163, 1) 68.75%, rgba(55, 109, 155, 1) 71.88%, rgba(54, 103, 146, 1) 75%, rgba(53, 96, 138, 1) 78.13%, rgba(52, 90, 128, 1) 81.25%, rgba(52, 84, 119, 1) 84.38%, rgba(52, 79, 109, 1) 87.5%, rgba(52, 74, 99, 1) 90.63%, rgba(52, 69, 89, 1) 93.75%, rgba(53, 64, 78, 1) 96.88%, rgba(55, 60, 67, 1) 100%);
 }
 
 /* 流体背景画布（public/loading-fluid.js 渲染到这里）。
@@ -97,7 +90,7 @@
   z-index: 10;
   font-size: 14px;
   font-weight: 600;
-  /* 冷灰文字：在彩色渐变与噪点上都有足够对比 */
+  /* 白色文字：在彩色流体背景上都有足够对比 */
   color: #fff;
   letter-spacing: 0.5px;
   font-variant-numeric: tabular-nums;
@@ -106,25 +99,13 @@
 }
 
 /* ========== 动画定义 ========== */
-@keyframes lm-breathing {
-  from { transform: scale(1); }
-  to   { transform: scale(1.15); }
-}
-
-@keyframes lm-shimmer {
-  0%   { transform: translateX(-80%) translateY(-30%); }
-  100% { transform: translateX(80%) translateY(30%); }
-}
-
 @keyframes lm-label-fade {
   from { opacity: 0.5; }
   to   { opacity: 1; }
 }
 
-/* 尊重「减弱动态效果」偏好：静态呈现，不做呼吸 / 流光 / 闪烁 */
+/* 尊重「减弱动态效果」偏好：文字不做闪烁 */
 @media (prefers-reduced-motion: reduce) {
-  .lm-mask__blur,
-  .lm-mask__shimmer,
   .lm-mask__label {
     animation: none;
   }

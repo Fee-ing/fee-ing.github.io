@@ -28,6 +28,16 @@
  * 每个 surface 按自己的尺寸独立取景（各自的网格几何 + 正交视口 + zoom 规则），
  * 所以窗口内的遮罩与全屏壁纸画面都正确，而不是同一张图被拉伸。
  *
+ * ## 与 CSS 兜底层的交接：从「静止帧」缓入
+ *
+ * 画布首次出画时先呈现**未扰动静止帧** —— 波纹幅度为 0（uMagnitude=0）、
+ * 顶点位移为 0（uMorph=0），画面就是染料层本身按正方形居中裁剪铺满，与
+ * loading-mask.css 里 `.lm-mask__blur::before` 的 CSS 渐变逐像素对齐。
+ * 随后在 RAMP_MS 内用 smoothstep 把两者一起缓入到满幅，于是
+ * 「CSS 兜底层 → WebGL 画布」交接的瞬间两边是同一张图，肉眼零跳变，
+ * 之后流体再自然「苏醒」开始流动。缓入按引擎首次出画起算（全局一次），
+ * 所以静态壳 → React 蒙层重建画布时不会回退到静止帧。
+ *
  * ## 显隐与生命周期
  *
  * - surface 的 canvas 一旦离开 DOM（React 接管静态壳、遮罩隐藏等）自动摘除；
@@ -51,6 +61,12 @@
 
   /** 「Blur Scale」：波纹采样幅度（原实现 uMagnitude，参考页滑块默认 0.15）。 */
   const WAVE_SCALE = 0.15;
+
+  /**
+   * 启动缓入时长（毫秒）：首次出画时波纹幅度与顶点位移都为 0（= CSS 兜底静止帧），
+   * 在这段时间内用 smoothstep 一起升到满幅，交接瞬间零跳变。
+   */
+  const RAMP_MS = 1600;
 
   /** 参考页使用的 6 色色板（vivid 主题下的「Electric Shock」）。 */
   const COLORS = ['#7CFFFD', '#1C75ED', '#383A3C', '#EDE82F', '#FCBD33', '#EC2025'];
@@ -190,18 +206,21 @@
     }
   `;
 
-  /** 主层顶点着色器：标准 MVP。 */
+  /** 主层顶点着色器：标准 MVP；aDelta 是形变位移（静止帧时 uMorph=0 不生效）。 */
   const PLANE_VERTEX = `
     attribute vec3 position;
+    attribute vec3 aDelta;
     attribute vec2 uv;
 
     uniform mat4 modelViewMatrix;
     uniform mat4 projectionMatrix;
+    uniform float uMorph;
     varying vec2 vUv;
 
     void main() {
       vUv = uv;
-      gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      vec3 morphed = position + aDelta * uMorph;
+      gl_Position = projectionMatrix * modelViewMatrix * vec4(morphed, 1.0);
     }
   `;
 
@@ -324,14 +343,16 @@
   }
 
   /**
-   * 生成铺满「surface 较长边」的方形网格（顶点为中心在原点的世界坐标），
-   * 并把形变一次性烘进顶点里。
+   * 生成铺满「surface 较长边」的方形网格（顶点为中心在原点的世界坐标）。
+   *
+   * 形变的位移单独存成 deltas，由着色器按 uMorph 混合 —— 这样启动缓入可以从
+   * 「完全未形变」开始（与 CSS 静止帧一致），再平滑长成原实现的形变结果。
    *
    * 每个 surface 只在首次拿到有效尺寸时调用一次：之后尺寸变化只更新投影
    * （沿用原库 ColorBg.resize 的 zoom 规则），不重建几何 —— 与原实现一致。
    *
    * @param {number} size 边长（surface 宽高最大值）
-   * @returns {{positions: Float32Array, uvs: Float32Array, indices: Uint16Array}}
+   * @returns {{positions: Float32Array, deltas: Float32Array, uvs: Float32Array, indices: Uint16Array}}
    */
   function buildPlane(size) {
     const vertexCount = ROWS * ROWS;
@@ -369,8 +390,12 @@
       }
     }
 
+    const base = positions.slice();
     applyMorph(positions);
-    return { positions, uvs, indices };
+    const deltas = new Float32Array(positions.length);
+    for (let i = 0; i < positions.length; i += 1) deltas[i] = positions[i] - base[i];
+
+    return { positions: base, deltas, uvs, indices };
   }
 
   /* ===================== 引擎（单例） ===================== */
@@ -497,12 +522,14 @@
       };
       res.planeAttribs = {
         position: gl.getAttribLocation(res.planeProgram, 'position'),
+        delta: gl.getAttribLocation(res.planeProgram, 'aDelta'),
         uv: gl.getAttribLocation(res.planeProgram, 'uv'),
       };
       res.planeUniforms = {
         map: gl.getUniformLocation(res.planeProgram, 'tMap'),
         time: gl.getUniformLocation(res.planeProgram, 'uTime'),
         magnitude: gl.getUniformLocation(res.planeProgram, 'uMagnitude'),
+        morph: gl.getUniformLocation(res.planeProgram, 'uMorph'),
         modelView: gl.getUniformLocation(res.planeProgram, 'modelViewMatrix'),
         projection: gl.getUniformLocation(res.planeProgram, 'projectionMatrix'),
       };
@@ -540,9 +567,11 @@
      *   ctx: CanvasRenderingContext2D, width: number, height: number,
      *   baseWidth: number, baseHeight: number, baseRatio: number,
      *   projection: Float32Array|null, positions: Float32Array|null,
-     *   uvs: Float32Array|null, indices: Uint16Array|null, count: number,
-     *   positionBuffer: WebGLBuffer|null, uvBuffer: WebGLBuffer|null,
-     *   indexBuffer: WebGLBuffer|null, coverAll: boolean
+     *   deltas: Float32Array|null, uvs: Float32Array|null,
+     *   indices: Uint16Array|null, count: number,
+     *   positionBuffer: WebGLBuffer|null, deltaBuffer: WebGLBuffer|null,
+     *   uvBuffer: WebGLBuffer|null, indexBuffer: WebGLBuffer|null,
+     *   coverAll: boolean
      * }>}
      */
     const surfaces = new Map();
@@ -550,11 +579,24 @@
     let frame = 0;
     let rafId = 0;
     let running = false;
+    /** 首次出画的时刻（全局一次）：缓入进度从这一刻起算，重建画布不回退。 */
+    let bornAt = null;
+
+    /** 0..1 的启动缓入进度：smoothstep（两端速度为零，不会突兀启动）。 */
+    const rampAt = (now) => {
+      if (bornAt === null) bornAt = now;
+      const t = Math.min(1, Math.max(0, (now - bornAt) / RAMP_MS));
+      return t * t * (3 - 2 * t);
+    };
 
     const uploadGeometry = (surface) => {
       surface.positionBuffer = gl.createBuffer();
       gl.bindBuffer(gl.ARRAY_BUFFER, surface.positionBuffer);
       gl.bufferData(gl.ARRAY_BUFFER, surface.positions, gl.STATIC_DRAW);
+
+      surface.deltaBuffer = gl.createBuffer();
+      gl.bindBuffer(gl.ARRAY_BUFFER, surface.deltaBuffer);
+      gl.bufferData(gl.ARRAY_BUFFER, surface.deltas, gl.STATIC_DRAW);
 
       surface.uvBuffer = gl.createBuffer();
       gl.bindBuffer(gl.ARRAY_BUFFER, surface.uvBuffer);
@@ -594,9 +636,13 @@
       // 正是它，且上下方向已经是正确的（无需翻转）。
       gl.viewport(0, glCanvas.height - surface.height, surface.width, surface.height);
 
+      // 启动缓入：首次出画时 awake=0 → 波纹幅度 0、形变 0，画面就是 CSS 静止帧
+      const awake = rampAt(performance.now());
+
       gl.useProgram(res.planeProgram);
       gl.uniform1i(res.planeUniforms.map, 0);
-      gl.uniform1f(res.planeUniforms.magnitude, WAVE_SCALE);
+      gl.uniform1f(res.planeUniforms.magnitude, WAVE_SCALE * awake);
+      gl.uniform1f(res.planeUniforms.morph, awake);
       gl.uniform1f(res.planeUniforms.time, frame / 50);
       gl.uniformMatrix4fv(res.planeUniforms.modelView, false, MODEL_VIEW);
       gl.uniformMatrix4fv(res.planeUniforms.projection, false, surface.projection);
@@ -606,6 +652,8 @@
 
       gl.bindBuffer(gl.ARRAY_BUFFER, surface.positionBuffer);
       bindAttribute(res.planeAttribs.position, 3, 0, 0);
+      gl.bindBuffer(gl.ARRAY_BUFFER, surface.deltaBuffer);
+      bindAttribute(res.planeAttribs.delta, 3, 0, 0);
       gl.bindBuffer(gl.ARRAY_BUFFER, surface.uvBuffer);
       bindAttribute(res.planeAttribs.uv, 2, 0, 0);
       gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, surface.indexBuffer);
@@ -700,6 +748,7 @@
           surface.baseRatio = width / height;
           const geometry = buildPlane(Math.max(width, height));
           surface.positions = geometry.positions;
+          surface.deltas = geometry.deltas;
           surface.uvs = geometry.uvs;
           surface.indices = geometry.indices;
           uploadGeometry(surface);
@@ -787,10 +836,12 @@
         baseRatio: 1,
         projection: null,
         positions: null,
+        deltas: null,
         uvs: null,
         indices: null,
         count: 0,
         positionBuffer: null,
+        deltaBuffer: null,
         uvBuffer: null,
         indexBuffer: null,
         coverAll: !!(options && options.coverAll),

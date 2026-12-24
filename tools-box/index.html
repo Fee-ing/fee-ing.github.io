@@ -9,7 +9,7 @@
          静态壳不必等 JS bundle 就能拿到样式；React 挂载后的 LoadingMask 继续复用
          同一份 CSS，因此「静态壳 → React」接管前后零换肤、零位移。 -->
     <link rel="stylesheet" href="/tools-box/loading-mask.css" />
-    <script type="module" crossorigin src="/tools-box/assets/index-CkI77ue3.js"></script>
+    <script type="module" crossorigin src="/tools-box/assets/index-BiwdGgC0.js"></script>
     <link rel="modulepreload" crossorigin href="/tools-box/assets/rolldown-runtime-Dd_uD5pT.js">
     <link rel="modulepreload" crossorigin href="/tools-box/assets/react-vendor-ClOvZRfs.js">
     <link rel="modulepreload" crossorigin href="/tools-box/assets/createLucideIcon-DaxilHMP.js">
@@ -18,8 +18,8 @@
     <link rel="modulepreload" crossorigin href="/tools-box/assets/loader-circle-X5sAkJrl.js">
     <link rel="modulepreload" crossorigin href="/tools-box/assets/ui-vendor-CKsUFYCs.js">
     <link rel="modulepreload" crossorigin href="/tools-box/assets/clsx-DB0hHKMi.js">
-    <link rel="modulepreload" crossorigin href="/tools-box/assets/utils-Bd4FiJm6.js">
-    <link rel="stylesheet" crossorigin href="/tools-box/assets/index-CsqkyxjI.css">
+    <link rel="modulepreload" crossorigin href="/tools-box/assets/utils-DPKv_YMt.js">
+    <link rel="stylesheet" crossorigin href="/tools-box/assets/index-0qGfurAG.css">
   </head>
   <body style="margin:0;padding:0;box-sizing:border-box;overflow:hidden">
     <!-- 首屏静态加载壳：JS bundle 下载/执行期间展示。 -->
@@ -32,11 +32,10 @@
       <div style="position:fixed;inset:0;z-index:9999;overflow:hidden">
         <div class="lm-mask" style="position:absolute;inset:0;display:flex;align-items:center;justify-content:center;overflow:hidden">
           <div class="lm-mask__blur"></div>
-          <div class="lm-mask__shimmer"></div>
-          <div class="lm-mask__noise"></div>
           <!-- 流体背景画布：由下面同步加载的 loading-fluid.js 绘制。
-               脚本到位前这里是一片透明，看到的是上面三层 CSS 兜底皮肤；
+               脚本到位前看到的是上面那层 CSS 静止帧（与流体首帧逐像素一致），
                WebGL 不可用 / 脚本未就位时同样如此（canvas 会被移除）。 -->
+
           <canvas class="lm-mask__fluid" id="boot-fluid" aria-hidden="true"></canvas>
           <span class="lm-mask__label" id="boot-label">正在加载资源 0%</span>
         </div>
